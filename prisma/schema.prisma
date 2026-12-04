@@ -29,6 +29,7 @@ model User {
   subscribeCredits SubscribeCredit?
   orders       Order[]
   pushLogs     PushLog[]
+  gameLives    GameLife[]
 }
 
 /// 书（v1 仅《幸福之路》一本，字段为将来多书留位）
@@ -259,3 +260,23 @@ enum CardPhase {
   MASTERED // 毕业：累计两次「很巩固」，退出复习队列
   SUSPENDED
 }
+
+/// 命运卡牌游戏：人生存档（每用户一条 —— 非会员仅可推演一次，会员重启 = 覆盖写）
+model GameLife {
+  id     String @id @default(cuid())
+  userId String @unique
+  /// 完整人生状态（LifeState JSON：投射底色/业力种子/惯性观测 habitHistory/诊断书/卡组/手牌/因果标签/历史/pending/ended）
+  /// null = 尚未开局（不算「玩过」）；v4 起无开局草稿（ritualDraft 列已废弃删除）
+  state  Json?
+  /// 快照字段（后台/统计用，免解析 JSON）
+  stage  String  @default("")
+  age    Int     @default(0)
+  ended  Boolean @default(false)
+  /// 写版本号（服务端自增；预留多端乐观锁）
+  version Int    @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+

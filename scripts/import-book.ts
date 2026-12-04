@@ -18,6 +18,7 @@
  *   --slug xxx            书的 slug（非 dry-run 时必填，除非库内已存在同名书）
  *   --tagline "..."       书的宣传语（可选）
  *   --chapters 名1,名2,…  有序章节名表（纯篇名书用；也用于预建含空章的完整章节结构）
+ *   --no-chapters         强制全部直属卡（非公版书不透出章节；source 含「第N章」也不建章）
  *   --active              导入后设为 ACTIVE（同时归档其他书；缺省创建为 ARCHIVED）
  *   --draft               导入后设为 DRAFT（缺省创建为 ARCHIVED；已存在的书默认保留原状态）
  *   --reset               导入前清空该书全部卡片（含 CardState）——章节映射变更后重导时必需
@@ -64,7 +65,7 @@ function parseArgs(argv: string[]) {
     const a = argv[i]
     if (a === '--dry-run') {
       opts.dryRun = true
-    } else if (a === '--active' || a === '--draft' || a === '--reset') {
+    } else if (a === '--active' || a === '--draft' || a === '--reset' || a === '--no-chapters') {
       opts[a.slice(2)] = true
     } else if (a === '--slug' || a === '--tagline' || a === '--chapters') {
       opts[a.slice(2)] = argv[++i] ?? ''
@@ -143,7 +144,7 @@ interface Plan {
   cards: { name: string; chIdx: number | null; fields: CardFields }[]
 }
 
-function planOf(data: RawFile, chapterNames: string[] | null): Plan {
+function planOf(data: RawFile, chapterNames: string[] | null, noChapters = false): Plan {
   if (data.totalCards !== undefined && data.cards.length !== data.totalCards) {
     throw new Error(`totalCards=${data.totalCards} 与实际卡数 ${data.cards.length} 不符`)
   }
@@ -181,7 +182,9 @@ function planOf(data: RawFile, chapterNames: string[] | null): Plan {
     let chIdx: number | null = null
     let chTitle = ''
 
-    if (chapterNames) {
+    if (noChapters) {
+      // --no-chapters：强制全直属卡（非公版书不透出章节），即使 source 含「第N章」也不建章
+    } else if (chapterNames) {
       // 有序章节名表：source 包含某章节名 → 归入该章。
       // 多个章节名都被 source 包含时取「最长匹配」（如 source「冬天的湖」
       // 应归《冬天的湖》而非子串命中的《湖》）；同长取书序靠前者
@@ -354,7 +357,7 @@ async function main() {
     ? opts.chapters.split(',').map((s) => s.trim()).filter(Boolean)
     : null
 
-  const plan = planOf(data, chapterNames)
+  const plan = planOf(data, chapterNames, opts.noChapters === true)
   plan.book.slug = typeof opts.slug === 'string' ? opts.slug : ''
   plan.book.tagline = typeof opts.tagline === 'string' ? opts.tagline : null
 
