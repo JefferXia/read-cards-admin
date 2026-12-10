@@ -30,6 +30,43 @@ model User {
   orders       Order[]
   pushLogs     PushLog[]
   gameLives    GameLife[]
+
+  // 思维树（V1）：与 CardState（SRS 温习队列）完全解耦
+  journalEntries     JournalEntry[]
+  journalReflections JournalReflection[]
+  mindNodes          MindNode[]
+  mindNodeEntries    MindNodeEntry[]
+  mindEdges          MindEdge[]
+  weeklyReviews      MindWeeklyReview[]
+}
+
+/// 周复盘会话：每周一条（userId+weekStart 唯一），承载「3–5 分钟轻仪式」的可退出/可回看
+model MindWeeklyReview {
+  id        String   @id @default(cuid())
+  userId    String
+  /// 本周一起始日 YYYY-MM-DD（北京时间）
+  weekStart String
+  /// 抽象化阶段快照：LEAF / TRUNK / ROOT
+  stage     String   @default("LEAF")
+  /// 已完成步骤：outline / dust（随时「先收好」，按步保存）
+  doneSteps String[] @default([])
+  /// Step1 产出：{ mind, heart, body, edited? } 状态白描（含用户「改一句」后的定稿）
+  stateJson  Json?
+  /// Step1 产出：高频雷达快照（people/topics，含 samples 切片）
+  radarJson  Json?
+  /// 联结链与法则快照（回看用，仪式主流程不强制展示）
+  chainsJson Json?
+  /// Step2 产出：星尘团 { theme, entryIds, recommend, mergeTargetNodeId, draft } + 处理结果
+  clustersJson Json?
+  /// 微实验：[{ key, action, createdAt }]（下周复盘先回看上周的小动作）
+  microActions Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, weekStart])
+  @@index([userId, updatedAt])
 }
 
 /// 书（v1 仅《幸福之路》一本，字段为将来多书留位）
@@ -92,6 +129,7 @@ model Card {
 
   chapter    Chapter?    @relation(fields: [chapterId], references: [id])
   cardStates CardState[]
+  mindNodes  MindNode[] // 思维树：书卡铸入星反向关联（个人铸卡节点与书卡内容解耦）
 
   @@unique([chapterId, idx])
   @@index([status])
@@ -182,6 +220,7 @@ model UserCard {
 
   user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   cardStates CardState[]
+  mindNodes  MindNode[] // 思维树：自建卡铸入星反向关联
 
   @@index([userId, createdAt])
 }
@@ -278,5 +317,185 @@ model GameLife {
   updatedAt DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ============================================================
+// 思维树（V1）：日记碎念 → 即时回响 → 统一铸卡 → 网状思维树
+// 与 CardState（SRS 温习队列）完全解耦，各自独立运行。
+// ============================================================
+
+/// 日记条目：承载阶段一（碎念）与阶段二（自由书写/跨天追加）
+model JournalEntry {
+  id        String      @id @default(cuid())
+  userId    String
+  /// 日记归属日期：YYYY-MM-DD（本地时区，用于画布定位「某一天」与日记流分组）
+  entryDate String
+  /// 正文内容（支持多次追加自由书写，上限 10000 字）
+  content   String
+  /// 列表/星尘短摘要（前 40 字或 AI 提炼的 12 字标题，免全量传输正文）
+  summary   String      @default("")
+  /// 关联状态：DUST（未铸卡星尘）/ FORGED（已至少关联 1 个思维树节点）
+  status    EntryStatus @default(DUST)
+  /// 画布外围星尘展示用的稳定伪随机角度（0~360），避免刷新乱跳
+  angleSeed Float       @default(0)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reflections JournalReflection[]
+  nodeLinks   MindNodeEntry[]
+
+  @@index([userId, createdAt])
+  @@index([userId, entryDate])
+  @@index([userId, status, createdAt])
+}
+
+/// 日记 AI 回响记录：每次「记一念」发送或点击追问芯片续写后生成一条
+model JournalReflection {
+  id             String   @id @default(cuid())
+  userId         String
+  entryId        String
+  /// 若由追问芯片触发，记录当时点击的问题
+  promptChip     String?
+  /// 白描镜像（30~60 字，反说教）
+  mirror         String
+  /// 念-行-果结构：{ intention, action, impact, shift? }
+  chain          Json
+  /// 下一步顺势深挖芯片（2 条短问，String[]）
+  followUpChips  String[]
+  /// 全书库推荐的共鸣书卡快照：[{ cardId, bookId, bookTitle, cardTitle, module, reason }]
+  bookCardEchoes Json
+  /// AI 提炼的候选铸卡草稿：{ title, essence, feelingCue, cluster, boundaries[] }
+  candidateDraft Json?
+  /// 本次是否消耗免费次数 / 积分（审计与防重扣用）
+  costKind       String   @default("FREE") // FREE | MEMBER | CREDIT
+  createdAt      DateTime @default(now())
+
+  user  User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  entry JournalEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+
+  @@index([entryId, createdAt])
+  @@index([userId, createdAt])
+}
+
+/// 思维树主星节点：双源统一抽象（日记自生 + 书卡铸入）
+model MindNode {
+  id         String       @id @default(cuid())
+  userId     String
+  /// 节点出身：SELF（日记复盘铸卡）/ BOOK_CARD（书卡铸入）
+  sourceType MindNodeType @default(SELF)
+  /// 书卡铸入时关联全局书卡（二选一可空；原卡删除时保留个人节点，置空外键）
+  cardId     String?
+  /// 自建认知卡铸入时关联 UserCard
+  userCardId String?
+  /// 节点标题（≤16 字，用户随时可改）
+  title      String
+  /// 一句话核心认知 / 底层规律（书卡铸入时为用户自己的触动注记或重构定义）
+  essence    String
+  /// 感受触发线索（如「被冷落时先自责」，用于输入脉冲与后续感受扫描）
+  feelingCue String       @default("")
+  /// 隐性主题簇（2~4 字，如「亲密关系」「自我边界」，用于画布区域聚合）
+  cluster    String       @default("")
+  /// 适用边界 / 提醒（可选）
+  boundaries String[]
+  /// 印证次数冗余计数（= 关联日记数 + 初始 1，驱动画布主星大小与亮度）
+  evidenceCount Int       @default(1)
+  /// 认知类型（抽象化层级）：COGNITION 普通一念（枝叶）/ PATTERN 思维·行为模式（树干）/ STRENGTH_INTEREST 优势与兴趣（树干）/ BELIEF 信念·固有观念（根系）/ WISH 想法与愿望（根系）
+  nodeKind     MindNodeKind @default(COGNITION)
+  /// 用户手工拖拽后的画布相对坐标（空 = 前端按 cluster 确定性布局）
+  posX       Float?
+  posY       Float?
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  card       Card?           @relation(fields: [cardId], references: [id], onDelete: SetNull)
+  userCard   UserCard?       @relation(fields: [userCardId], references: [id], onDelete: SetNull)
+  entryLinks MindNodeEntry[]
+  edgesFrom  MindEdge[]      @relation("MindEdgeFrom")
+  edgesTo    MindEdge[]      @relation("MindEdgeTo")
+
+  /// 同一张全局书卡/自建卡对同一用户仅铸入一次（防止重复铸卡，再次点击直接定位已有节点）
+  @@unique([userId, cardId])
+  @@unique([userId, userCardId])
+  @@index([userId, updatedAt])
+}
+
+/// 节点 ↔ 日记印证关联表：承载「生长轨迹（起心动念 → 行动 → 变化）」
+model MindNodeEntry {
+  id        String   @id @default(cuid())
+  userId    String
+  nodeId    String
+  entryId   String
+  /// 当次日记里提炼的起心动念
+  intention String   @default("")
+  /// 当次日记里的实际行动/反应
+  action    String   @default("")
+  /// 相比过往同模式的变化/对照（如有）
+  shift     String   @default("")
+  /// 摘自日记的最有张力的一句原话
+  excerpt   String   @default("")
+  createdAt DateTime @default(now())
+
+  user  User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  node  MindNode     @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  entry JournalEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+
+  @@unique([nodeId, entryId])
+  @@index([nodeId, createdAt])
+  @@index([entryId])
+}
+
+/// 思维树网状边：仅存在于主星节点之间（4 类收敛语义）
+model MindEdge {
+  id         String         @id @default(cuid())
+  userId     String
+  fromNodeId String
+  toNodeId   String
+  relation   MindRelation
+  /// 一句话连接理由（≤40 字，画布和详情可见）
+  reason     String         @default("")
+  source     MindEdgeSource @default(AI_CONFIRMED)
+  createdAt  DateTime       @default(now())
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fromNode MindNode @relation("MindEdgeFrom", fields: [fromNodeId], references: [id], onDelete: Cascade)
+  toNode   MindNode @relation("MindEdgeTo", fields: [toNodeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, fromNodeId, toNodeId, relation])
+  @@index([userId])
+  @@index([fromNodeId])
+  @@index([toNodeId])
+}
+
+enum EntryStatus {
+  DUST
+  FORGED
+}
+
+enum MindNodeType {
+  SELF
+  BOOK_CARD
+}
+
+enum MindRelation {
+  SIMILAR  // 同源
+  CAUSE    // 深因（fromNodeId 驱动 toNodeId）
+  CONTRAST // 对照（承载行为松动与新旧对比）
+  ECHO     // 印证（书卡与自身经验互相照见）
+}
+
+enum MindEdgeSource {
+  AI_CONFIRMED
+  MANUAL
+}
+
+/// 节点认知类型（抽象化八层级收敛为四层 + 默认）：枝叶=COGNITION，树干=PATTERN/STRENGTH_INTEREST，根系=BELIEF/WISH
+enum MindNodeKind {
+  COGNITION
+  PATTERN
+  STRENGTH_INTEREST
+  BELIEF
+  WISH
 }
 

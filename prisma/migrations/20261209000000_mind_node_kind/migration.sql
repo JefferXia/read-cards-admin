@@ -1,0 +1,5 @@
+-- CreateEnum
+CREATE TYPE "MindNodeKind" AS ENUM ('COGNITION', 'PATTERN', 'STRENGTH_INTEREST', 'BELIEF', 'WISH');
+
+-- AlterTable
+ALTER TABLE "MindNode" ADD COLUMN "nodeKind" "MindNodeKind" NOT NULL DEFAULT 'COGNITION';

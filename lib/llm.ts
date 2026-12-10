@@ -10,6 +10,16 @@ export interface LlmResult {
   provider: string
 }
 
+/// 可选调用参数：思维树 pulse 需要 256 token / 8s 快速通道，其余场景沿用默认值
+export interface ChatJsonOptions {
+  /// 默认 8192；pulse 传 256（极短输出快速通道）
+  maxTokens?: number
+  /// 默认 0.7；pulse / forge 传 0.3 提升结构化输出稳定度
+  temperature?: number
+  /// 默认 60_000；pulse 传 8_000（超时直接静默降级）
+  timeoutMs?: number
+}
+
 const TIMEOUT_MS = 60_000
 
 export function llmProvider(): 'deepseek' | 'openrouter' | 'mock' {
@@ -24,9 +34,10 @@ async function callOpenAiCompatible(
   apiKey: string,
   model: string,
   messages: ChatMessage[],
+  options?: ChatJsonOptions,
 ): Promise<string> {
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
+  const timer = setTimeout(() => ctrl.abort(), options?.timeoutMs ?? TIMEOUT_MS)
   try {
     const res = await fetch(baseUrl, {
       method: 'POST',
@@ -37,9 +48,9 @@ async function callOpenAiCompatible(
       body: JSON.stringify({
         model,
         messages,
-        temperature: 0.7,
+        temperature: options?.temperature ?? 0.7,
         // 默认 4096 会被长 JSON 截断（parse 失败），显式提到模型上限 8192
-        max_tokens: 8192,
+        max_tokens: options?.maxTokens ?? 8192,
         response_format: { type: 'json_object' },
       }),
       signal: ctrl.signal,
@@ -54,7 +65,7 @@ async function callOpenAiCompatible(
   }
 }
 
-export async function chatJson(messages: ChatMessage[]): Promise<LlmResult> {
+export async function chatJson(messages: ChatMessage[], options?: ChatJsonOptions): Promise<LlmResult> {
   const provider = llmProvider()
   if (provider === 'deepseek') {
     const text = await callOpenAiCompatible(
@@ -62,6 +73,7 @@ export async function chatJson(messages: ChatMessage[]): Promise<LlmResult> {
       process.env.DEEPSEEK_API_KEY!,
       'deepseek-chat',
       messages,
+      options,
     )
     return { text, provider }
   }
@@ -71,6 +83,7 @@ export async function chatJson(messages: ChatMessage[]): Promise<LlmResult> {
       process.env.OPENROUTER_API_KEY!,
       'deepseek/deepseek-chat',
       messages,
+      options,
     )
     return { text, provider }
   }
