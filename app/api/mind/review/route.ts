@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { currentUserId } from '@/lib/auth'
 import { prisma } from '@/lib/db'
-import { invalidateUserCaches } from '@/lib/cache'
 import { rateLimit } from '@/lib/mind-index'
 import { runWeeklyReview, runWeeklyStateSolo, runTrunkScan } from '@/lib/mind-llm'
 
@@ -34,7 +33,7 @@ const WEEK_START_RE = /^\d{4}-\d{2}-\d{2}$/
  * - 0 篇 → 空会话
  * - 入树走既有 forge/commit（entryIds[] / MERGE），由端上用户确认后调用
  */
-export async function POST(req: Request) {
+export async function POST() {
   const userId = await currentUserId()
   if (!userId) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
 

@@ -64,7 +64,7 @@ export async function POST(req: Request) {
 
   let title = (body.title ?? '').trim().slice(0, 16)
   let essence = (body.essence ?? '').trim().slice(0, 120)
-  let feelingCue = (body.feelingCue ?? '').trim().slice(0, 40)
+  const feelingCue = (body.feelingCue ?? '').trim().slice(0, 40)
   let cluster = (body.cluster ?? '').trim().slice(0, 8)
   let boundaries = (body.boundaries ?? []).map((b) => String(b).trim().slice(0, 30)).filter(Boolean).slice(0, 3)
 
