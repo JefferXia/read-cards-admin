@@ -4,11 +4,16 @@ import { currentUserId } from '@/lib/auth'
 export const runtime = 'nodejs'
 
 /**
- * GET /api/wxacode —— 小程序码（分享海报底部用），返回 base64 dataUrl
- * 走 wxa/getwxacodeunlimit 指向主页（check_path=false 跳过发布版校验，未发布版本也能出码）。
- * 结果按 scene 维度缓存在内存（同一码永久复用）；未配置 WX_APPID/WX_SECRET 时 503，端上退化为品牌占位。
+ * GET /api/wxacode?page=pages/deck/index&scene=bid%3Dxxx —— 带参小程序码（base64 dataUrl）
+ * 走 wxa/getwxacodeunlimit（check_path=false 跳过发布版校验，未发布版本也能出码）。
+ *
+ * - 缺省 page/scene 时与旧调用兼容：指向主页 + 来源标记（分享海报品牌码）
+ * - scene：≤32 可见字符，仅字母数字与 !#$&'()*+,/:;=?@-._~（微信限制，不支持 % 与中文）；
+ *   page 不能带查询参数，业务参数一律放 scene，落地页 onLoad 解析 options.scene（需 decodeURIComponent）
+ * - 鉴权：yr_session 用户（海报场景）或 x-import-token === BOOK_IMPORT_TOKEN（book-cards 技能生成卡组页场景）
+ * - 结果按 page+scene 维度缓存在内存（同一码永久复用）；未配置 WX_APPID/WX_SECRET 时 503，端上退化为品牌占位
  */
-let cached: string | null = null
+const codeCache = new Map<string, string>()
 let tokenCache: { token: string; exp: number } | null = null
 
 async function accessToken(): Promise<string> {
@@ -26,10 +31,33 @@ async function accessToken(): Promise<string> {
   return tokenCache.token
 }
 
-export async function GET() {
-  const userId = await currentUserId()
-  if (!userId) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+/** 微信 scene 字符白名单（≤32 可见字符） */
+function validScene(scene: string): boolean {
+  return scene.length > 0 && scene.length <= 32 && /^[A-Za-z0-9!#$&'()*+,/:;=?@\-._~]+$/.test(scene)
+}
 
+export async function GET(req: Request) {
+  // 用户会话（海报）或导入 token（book-cards 技能）二选一
+  if (!(await currentUserId())) {
+    const expected = process.env.BOOK_IMPORT_TOKEN
+    if (!(expected && req.headers.get('x-import-token') === expected)) {
+      return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+    }
+  }
+
+  const params = new URL(req.url).searchParams
+  // page 不允许带查询参数（微信限制：参数只能放 scene）；去掉误粘的首个斜杠
+  const page = (params.get('page') ?? 'pages/index/index').replace(/^\/+/, '')
+  const scene = params.get('scene') ?? 'from=card'
+  if (!/^pages\/[\w-]+\/[\w-]+$/.test(page)) {
+    return NextResponse.json({ error: 'bad_page' }, { status: 400 })
+  }
+  if (!validScene(scene)) {
+    return NextResponse.json({ error: 'bad_scene', hint: 'scene 需 ≤32 可见字符（字母数字与 !#$&\'()*+,/:;=?@-._~）' }, { status: 400 })
+  }
+
+  const key = `${page}|${scene}`
+  const cached = codeCache.get(key)
   if (cached) return NextResponse.json({ dataUrl: cached })
 
   try {
@@ -40,8 +68,8 @@ export async function GET() {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          page: 'pages/index/index', // 扫码落主页（领取今日书单），scene 只带来源
-          scene: 'from=card', // 32 字符限制，含 [!#$&'()*+,/:;=?@-._~] 与字母数字
+          page,
+          scene,
           width: 320,
           check_path: false, // 小程序未发布正式版时也能出码
         }),
@@ -57,8 +85,9 @@ export async function GET() {
       )
     }
     const buf = Buffer.from(await res.arrayBuffer())
-    cached = `data:image/png;base64,${buf.toString('base64')}`
-    return NextResponse.json({ dataUrl: cached })
+    const dataUrl = `data:image/png;base64,${buf.toString('base64')}`
+    codeCache.set(key, dataUrl)
+    return NextResponse.json({ dataUrl })
   } catch (e) {
     const notConfigured = e instanceof Error && e.message === 'wx_not_configured'
     return NextResponse.json(

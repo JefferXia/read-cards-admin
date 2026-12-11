@@ -7,7 +7,7 @@ export const runtime = 'nodejs'
 
 /**
  * GET /api/books —— 全部在架书（发现卡页数据源）
- * 返回除 DRAFT 外的所有书（ACTIVE / ARCHIVED）+ 本书 APPROVED 卡数（卡包右上角展示）。
+ * 返回 ACTIVE / ARCHIVED 书（排除 DRAFT 草稿与 PRIVATE 私人书）+ 本书 APPROVED 卡数（卡包右上角展示）。
  * 会话自检不拦截：书列表本身公开。
  * 数据全局一致且不常变：LRU 缓存 5 分钟，admin 写操作后失效。
  */
@@ -15,7 +15,7 @@ export async function GET() {
   const data = await getOrSet('books:list', 5 * 60_000, async () => {
     const [books, counts] = await Promise.all([
       prisma.book.findMany({
-        where: { status: { not: 'DRAFT' } },
+        where: { status: { notIn: ['DRAFT', 'PRIVATE'] } },
         // sortOrder 由 admin 书单维护；0 = 未指定，按书名兜底
         orderBy: [{ sortOrder: 'asc' }, { title: 'asc' }],
         select: {

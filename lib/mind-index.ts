@@ -55,11 +55,12 @@ export function beijingDateKey(d = new Date()): string {
   return `${y}-${m}-${day}`
 }
 
-/** 全书库 APPROVED 书卡索引（全局缓存 5 分钟；管理台写卡经 invalidateBookCaches 自动失效） */
+/** 全书库 APPROVED 书卡索引（全局缓存 5 分钟；管理台写卡经 invalidateBookCaches 自动失效）。
+ * 排除 PRIVATE 私人书的卡：共鸣书卡是全用户共享的推荐面，私人书卡不得泄入。 */
 export function bookCardIndex(): Promise<MindBookCardIndex[]> {
   return getOrSet('mind:book-cards-index', 5 * 60_000, async () => {
     const cards = await prisma.card.findMany({
-      where: { status: 'APPROVED' },
+      where: { status: 'APPROVED', book: { status: { not: 'PRIVATE' } } },
       orderBy: [{ bookId: 'asc' }, { sortOrder: 'asc' }],
       select: {
         id: true,

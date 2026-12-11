@@ -1,7 +1,7 @@
 /**
  * 搜索书单 —— 带着困惑选书
  *
- * 输入用户当下的困惑，从书库全部书（不分 DRAFT/ACTIVE/ARCHIVED 状态）中
+ * 输入用户当下的困惑，从书库公开书（DRAFT/ACTIVE/ARCHIVED；PRIVATE 私人书不参与推荐）中
  * 选出最契合的一本，并给一句推荐理由。素材为各书已上架（APPROVED）卡片的「卡名+定义」。
  * LLM 不可用（mock / 超时 / 解析失败 / 选到不存在的书）时，
  * 退化为困惑与书文本的二元组重合度启发式（同 judge 的 mock 思路），保证接口必返。
@@ -34,7 +34,7 @@ async function loadCandidates(): Promise<CandidateWithCards[]> {
   // 全局候选书单（全部书+卡内容），重查询：缓存 5 分钟，admin 写卡后随统一失效
   return getOrSet('bookpick:candidates', 5 * 60_000, () =>
     prisma.book.findMany({
-      where: { cards: { some: { status: 'APPROVED' } } },
+      where: { status: { not: 'PRIVATE' }, cards: { some: { status: 'APPROVED' } } },
       include: {
         chapters: {
           orderBy: { idx: 'asc' },

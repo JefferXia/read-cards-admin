@@ -59,7 +59,7 @@ export async function PATCH(req: Request) {
 
   const body = (await req.json().catch(() => null)) as {
     id?: string
-    status?: 'DRAFT' | 'ACTIVE' | 'ARCHIVED'
+    status?: 'DRAFT' | 'ACTIVE' | 'ARCHIVED' | 'PRIVATE'
     orders?: { id: string; sortOrder: number }[]
   } | null
 
