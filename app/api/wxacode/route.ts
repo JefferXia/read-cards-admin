@@ -10,9 +10,12 @@ export const runtime = 'nodejs'
  * - 缺省 page/scene 时与旧调用兼容：指向主页 + 来源标记（分享海报品牌码）
  * - scene：≤32 可见字符，仅字母数字与 !#$&'()*+,/:;=?@-._~（微信限制，不支持 % 与中文）；
  *   page 不能带查询参数，业务参数一律放 scene，落地页 onLoad 解析 options.scene（需 decodeURIComponent）
- * - 鉴权：yr_session 用户（海报场景）或 x-import-token === BOOK_IMPORT_TOKEN（book-cards 技能生成卡组页场景）
+ * - 鉴权：yr_session 用户（海报）或 x-import-token（book-cards 技能）不限量；匿名按 IP 限频放行
+ *   （30 次/小时，防滥用；出码本身不泄露信息）
  * - 结果按 page+scene 维度缓存在内存（同一码永久复用）；未配置 WX_APPID/WX_SECRET 时 503，端上退化为品牌占位
  */
+import { rateLimit } from '@/lib/mind-index'
+
 const codeCache = new Map<string, string>()
 let tokenCache: { token: string; exp: number } | null = null
 
@@ -37,12 +40,16 @@ function validScene(scene: string): boolean {
 }
 
 export async function GET(req: Request) {
-  // 用户会话（海报）或导入 token（book-cards 技能）二选一
-  if (!(await currentUserId())) {
-    const expected = process.env.BOOK_IMPORT_TOKEN
-    if (!(expected && req.headers.get('x-import-token') === expected)) {
-      return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
-    }
+  // 已登录用户 / 持导入 token：不限量；匿名：按 IP 限频放行
+  const expected = process.env.BOOK_IMPORT_TOKEN
+  const hasIdentity =
+    Boolean(await currentUserId()) ||
+    Boolean(expected && req.headers.get('x-import-token') === expected)
+  if (!hasIdentity && !rateLimit(`wxacode:${(req.headers.get('x-forwarded-for') ?? '').split(',')[0]?.trim() || 'anon'}`, 30, 60 * 60 * 1000)) {
+    return NextResponse.json(
+      { error: 'rate_limited', hint: '匿名生成小程序码限 30 次/小时/IP' },
+      { status: 429 },
+    )
   }
 
   const params = new URL(req.url).searchParams
