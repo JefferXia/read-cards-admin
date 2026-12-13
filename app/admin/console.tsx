@@ -74,7 +74,7 @@ interface AdminBook {
   id: string
   title: string
   author: string
-  status: 'DRAFT' | 'ACTIVE' | 'ARCHIVED'
+  status: 'DRAFT' | 'ACTIVE' | 'ARCHIVED' | 'PRIVATE'
   chapters: AdminChapter[]
   cards: AdminCard[] // 直属卡（无章节的非公版书）
 }
@@ -117,6 +117,7 @@ const BOOK_STATUS_META: Record<AdminBook['status'], { label: string; color: stri
   DRAFT: { label: '草稿', color: 'gold' },
   ACTIVE: { label: '在学', color: 'green' },
   ARCHIVED: { label: '已归档', color: 'default' },
+  PRIVATE: { label: '私人', color: 'purple' },
 }
 
 const TIER_META = [

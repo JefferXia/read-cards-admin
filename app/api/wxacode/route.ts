@@ -12,6 +12,8 @@ export const runtime = 'nodejs'
  *   page 不能带查询参数，业务参数一律放 scene，落地页 onLoad 解析 options.scene（需 decodeURIComponent）
  * - 鉴权：yr_session 用户（海报）或 x-import-token（book-cards 技能）不限量；匿名按 IP 限频放行
  *   （30 次/小时，防滥用；出码本身不泄露信息）
+ * - env_version：release（默认）/ trial / develop——扫码打开对应版本的小程序。
+ *   正式版尚未包含 scene 解析逻辑时，测试期需传 trial（并上传体验版），否则扫码落到默认书单
  * - 结果按 page+scene 维度缓存在内存（同一码永久复用）；未配置 WX_APPID/WX_SECRET 时 503，端上退化为品牌占位
  */
 import { rateLimit } from '@/lib/mind-index'
@@ -56,6 +58,11 @@ export async function GET(req: Request) {
   // page 不允许带查询参数（微信限制：参数只能放 scene）；去掉误粘的首个斜杠
   const page = (params.get('page') ?? 'pages/index/index').replace(/^\/+/, '')
   const scene = params.get('scene') ?? 'from=card'
+  // 扫码打开的小程序版本：release 正式版（默认）/ trial 体验版 / develop 开发版
+  const envVersion = params.get('env_version') ?? 'release'
+  if (!['release', 'trial', 'develop'].includes(envVersion)) {
+    return NextResponse.json({ error: 'bad_env_version' }, { status: 400 })
+  }
   if (!/^pages\/[\w-]+\/[\w-]+$/.test(page)) {
     return NextResponse.json({ error: 'bad_page' }, { status: 400 })
   }
@@ -63,7 +70,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'bad_scene', hint: 'scene 需 ≤32 可见字符（字母数字与 !#$&\'()*+,/:;=?@-._~）' }, { status: 400 })
   }
 
-  const key = `${page}|${scene}`
+  const key = `${page}|${scene}|${envVersion}`
   const cached = codeCache.get(key)
   if (cached) return NextResponse.json({ dataUrl: cached })
 
@@ -77,6 +84,7 @@ export async function GET(req: Request) {
         body: JSON.stringify({
           page,
           scene,
+          env_version: envVersion,
           width: 320,
           check_path: false, // 小程序未发布正式版时也能出码
         }),
@@ -92,7 +100,9 @@ export async function GET(req: Request) {
       )
     }
     const buf = Buffer.from(await res.arrayBuffer())
-    const dataUrl = `data:image/png;base64,${buf.toString('base64')}`
+    // 微信实际返回的可能是 image/jpeg（getUnlimited 各版本不一），mime 跟随响应头而非硬编码 png
+    const mime = ct.includes('image/') ? ct : 'image/png'
+    const dataUrl = `data:${mime};base64,${buf.toString('base64')}`
     codeCache.set(key, dataUrl)
     return NextResponse.json({ dataUrl })
   } catch (e) {
