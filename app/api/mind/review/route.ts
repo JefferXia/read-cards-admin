@@ -2,20 +2,13 @@ import { NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { currentUserId } from '@/lib/auth'
 import { prisma } from '@/lib/db'
+import { invalidateUserCaches } from '@/lib/cache'
 import { rateLimit } from '@/lib/mind-index'
+import { reviewTargetMonday, reviewEntryRange } from '@/lib/review-week'
 import { runWeeklyReview, runWeeklyStateSolo, runTrunkScan } from '@/lib/mind-llm'
 
 export const runtime = 'nodejs'
 export const maxDuration = 120
-
-/** 本周一（北京时间，UTC+8）的 YYYY-MM-DD */
-function beijingMonday(): string {
-  const bj = new Date(Date.now() + 8 * 3600 * 1000)
-  const d = new Date(Date.UTC(bj.getUTCFullYear(), bj.getUTCMonth(), bj.getUTCDate()))
-  const dow = d.getUTCDay() === 0 ? 7 : d.getUTCDay()
-  d.setUTCDate(d.getUTCDate() - (dow - 1))
-  return d.toISOString().slice(0, 10)
-}
 
 /** 近三周起点（跨周扫描用），YYYY-MM-DD */
 function recentSince(): string {
@@ -41,9 +34,9 @@ export async function POST() {
     return NextResponse.json({ error: 'rate_limited' }, { status: 429 })
   }
 
-  const weekStart = beijingMonday()
+  const weekStart = reviewTargetMonday()
 
-  // 会话幂等：本周已跑过 → 直接返回
+  // 会话幂等：目标周已跑过 → 直接返回
   const existing = await prisma.mindWeeklyReview.findUnique({
     where: { userId_weekStart: { userId, weekStart } },
   })
@@ -52,7 +45,7 @@ export async function POST() {
   }
 
   const entries = await prisma.journalEntry.findMany({
-    where: { userId, status: 'DUST', entryDate: { gte: weekStart } },
+    where: { userId, status: 'DUST', entryDate: reviewEntryRange(weekStart) },
     select: { id: true, entryDate: true, summary: true, content: true },
     orderBy: { entryDate: 'asc' },
     take: 30,
@@ -187,7 +180,7 @@ export async function PATCH(req: Request) {
   }
 
   const weekStart =
-    body.weekStart && WEEK_START_RE.test(body.weekStart) ? body.weekStart : beijingMonday()
+    body.weekStart && WEEK_START_RE.test(body.weekStart) ? body.weekStart : reviewTargetMonday()
 
   const session = await prisma.mindWeeklyReview.findUnique({
     where: { userId_weekStart: { userId, weekStart } },
@@ -227,6 +220,7 @@ export async function PATCH(req: Request) {
   }
 
   const updated = await prisma.mindWeeklyReview.update({ where: { id: session.id }, data })
+  invalidateUserCaches(userId) // doneSteps 变化影响 tree 视图的 weeklyReviewDone（60s 缓存），立即失效
   return NextResponse.json({ session: serializeSession(updated) })
 }
 

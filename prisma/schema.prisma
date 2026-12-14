@@ -336,6 +336,8 @@ model JournalEntry {
   content   String
   /// 列表/星尘短摘要（前 40 字或 AI 提炼的 12 字标题，免全量传输正文）
   summary   String      @default("")
+  /// 思维树归类（AI 归类，2-6 字类名；空 = 未归类，画布懒回填）
+  category  String      @default("")
   /// 关联状态：DUST（未铸卡星尘）/ FORGED（已至少关联 1 个思维树节点）
   status    EntryStatus @default(DUST)
   /// 画布外围星尘展示用的稳定伪随机角度（0~360），避免刷新乱跳

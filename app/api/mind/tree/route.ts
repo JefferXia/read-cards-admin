@@ -3,6 +3,8 @@ import { currentUserId } from '@/lib/auth'
 import { prisma } from '@/lib/db'
 import { getOrSet } from '@/lib/cache'
 import { dustEntriesForTree, mindQuota } from '@/lib/mind-index'
+import { reviewTargetMonday, reviewEntryRange } from '@/lib/review-week'
+import { backfillDustCategories } from '@/lib/mind-llm'
 
 export const runtime = 'nodejs'
 
@@ -21,6 +23,8 @@ export async function GET() {
 }
 
 async function loadTreeView(userId: string) {
+  // 星尘归类懒回填：未归类的先批量归类落库（LLM，失败静默；并发去重）
+  await backfillDustCategories(userId, 30)
   const [nodes, edges, dustEntries] = await Promise.all([
     prisma.mindNode.findMany({
       where: { userId },
@@ -59,16 +63,11 @@ async function loadTreeView(userId: string) {
     dustEntriesForTree(userId, 30),
   ])
 
-  // 呼吸胶囊触达数据：本周是否已复盘 + 近 7 天日记数
-  const bj = new Date(Date.now() + 8 * 3600 * 1000)
-  const d = new Date(Date.UTC(bj.getUTCFullYear(), bj.getUTCMonth(), bj.getUTCDate()))
-  const dow = d.getUTCDay() === 0 ? 7 : d.getUTCDay()
-  d.setUTCDate(d.getUTCDate() - (dow - 1))
-  const weekStart = d.toISOString().slice(0, 10)
-  const since7 = new Date(Date.now() + 8 * 3600 * 1000 - 7 * 24 * 3600 * 1000).toISOString().slice(0, 10)
+  // 呼吸胶囊触达数据（与 /api/mind/review 同口径）：刚结束的一周是否已复盘 + 该周星尘数
+  const weekStart = reviewTargetMonday()
   const [weeklyReviewDone, recentEntryCount] = await Promise.all([
     prisma.mindWeeklyReview.findFirst({ where: { userId, weekStart }, select: { id: true } }),
-    prisma.journalEntry.count({ where: { userId, entryDate: { gte: since7 } } }),
+    prisma.journalEntry.count({ where: { userId, status: 'DUST', entryDate: reviewEntryRange(weekStart) } }),
   ])
 
   return {

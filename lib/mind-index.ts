@@ -140,7 +140,7 @@ export async function dustEntriesForTree(userId: string, limit = 30) {
     where: { userId, status: 'DUST' },
     orderBy: { createdAt: 'desc' },
     take: limit,
-    select: { id: true, entryDate: true, summary: true, angleSeed: true },
+    select: { id: true, entryDate: true, summary: true, angleSeed: true, category: true },
   })
 }
 

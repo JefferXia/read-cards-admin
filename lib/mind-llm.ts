@@ -1275,3 +1275,101 @@ export async function runRootDig(input: {
     return null
   }
 }
+
+/* ---------------- 星尘归类（思维树「日记树」枝干命名） ---------------- */
+
+/**
+ * 把一批未分类日记摘要归到既有类目或新类目。
+ * 规则：优先复用已有类目；都不合适才新建；类名 2-6 个汉字；全部类目收敛 ≤8 个。
+ * 失败 / 遗漏 id / mock 无既有类目 → 返回 null，调用方保持空 category（画布「随感」兜底）。
+ */
+export async function classifyDustCategories(
+  items: { id: string; summary: string }[],
+  existing: string[],
+): Promise<{ id: string; category: string }[] | null> {
+  if (items.length === 0) return []
+  if (llmProvider() === 'mock') {
+    if (!existing.length) return null // mock 且无既有类目：不制造虚假归类
+    return items.map((i) => ({ id: i.id, category: existing[0] }))
+  }
+
+  const messages: ChatMessage[] = [
+    {
+      role: 'system',
+      content:
+        '你是日记归类助手。把每条日记摘要归入一个类目：优先复用已有类目；都不合适才新建，类名 2-6 个汉字（如「工作压力」「育儿」「健康」）。类目总数不超过 8 个，宁合并不新增。只输出 JSON：{"assignments":[{"id":"原样返回的id","category":"类名"}]}，不得遗漏任何 id。',
+    },
+    {
+      role: 'user',
+      content: JSON.stringify({
+        existingCategories: existing.slice(0, 8),
+        entries: items.map((i) => ({ id: i.id, summary: i.summary.slice(0, 40) })),
+      }),
+    },
+  ]
+
+  try {
+    const res = await chatJson(messages, { maxTokens: 900, temperature: 0.2 })
+    const parsed = extractJson<{ assignments?: { id?: string; category?: string }[] }>(res.text)
+    const valid = new Set(items.map((i) => i.id))
+    const assignments: { id: string; category: string }[] = []
+    const seen = new Set<string>()
+    for (const a of parsed?.assignments ?? []) {
+      const id = String(a?.id ?? '')
+      const category = String(a?.category ?? '').trim().slice(0, 6)
+      if (!valid.has(id) || !category || seen.has(id)) continue
+      seen.add(id)
+      assignments.push({ id, category })
+    }
+    // 有遗漏视为失败：宁可不归类（画布「随感」兜底），不要半截结果
+    return assignments.length === items.length ? assignments : null
+  } catch (e) {
+    console.error('[mind:dust-classify]', e)
+    return null
+  }
+}
+
+/** 星尘懒回填并发去重（userId → in-flight promise） */
+const dustBackfillInflight = new Map<string, Promise<void>>()
+
+/**
+ * 懒回填：把该用户未归类的星尘批量归类落库（思维树加载前调用）。
+ * 并发去重；LLM 失败静默（条目保持空 category，画布「随感」兜底）。
+ */
+export function backfillDustCategories(userId: string, limit = 30): Promise<void> {
+  const inflight = dustBackfillInflight.get(userId)
+  if (inflight) return inflight
+  const p = (async () => {
+    const rows = await prisma.journalEntry.findMany({
+      where: { userId, status: 'DUST', category: '' },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+      select: { id: true, summary: true },
+    })
+    if (rows.length === 0) return
+    const cats = await prisma.journalEntry.findMany({
+      where: { userId, status: 'DUST', category: { not: '' } },
+      distinct: ['category'],
+      select: { category: true },
+    })
+    const assignments = await classifyDustCategories(rows, cats.map((c) => c.category))
+    if (!assignments) return
+    const byCat = new Map<string, string[]>()
+    for (const a of assignments) {
+      const ids = byCat.get(a.category) || []
+      ids.push(a.id)
+      byCat.set(a.category, ids)
+    }
+    await Promise.all(
+      [...byCat.entries()].map(([category, ids]) =>
+        prisma.journalEntry.updateMany({ where: { id: { in: ids } }, data: { category } }),
+      ),
+    )
+  })()
+    .catch((e) => {
+      console.error('[mind:dust-backfill]', e)
+    })
+    .finally(() => dustBackfillInflight.delete(userId))
+  dustBackfillInflight.set(userId, p)
+  return p
+}
