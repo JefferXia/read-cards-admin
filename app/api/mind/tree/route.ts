@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { currentUserId } from '@/lib/auth'
 import { prisma } from '@/lib/db'
-import { getOrSet } from '@/lib/cache'
+import { CACHE_TTL, getOrSet } from '@/lib/cache'
 import { dustEntriesForTree, mindQuota } from '@/lib/mind-index'
 import { reviewTargetMonday, reviewEntryRange } from '@/lib/review-week'
 import { backfillDustCategories } from '@/lib/mind-llm'
@@ -10,14 +10,14 @@ export const runtime = 'nodejs'
 
 /**
  * GET /api/mind/tree —— 思维树画布全量轻量视图
- * - nodes/edges/dustEntries 走单用户 60s LRU 缓存（写操作经 invalidateUserCaches 立即失效）
+ * - nodes/edges/dustEntries 走单用户 LRU 缓存（CACHE_TTL 12 小时；写操作经 invalidateUserCaches 立即失效）
  * - quota（会员态 / 剩余免费回响 / 积分余额）每次实时查，不进缓存
  */
 export async function GET() {
   const userId = await currentUserId()
   if (!userId) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
 
-  const view = await getOrSet(`user:${userId}:mind:tree`, 60_000, () => loadTreeView(userId))
+  const view = await getOrSet(`user:${userId}:mind:tree`, CACHE_TTL, () => loadTreeView(userId))
   const quota = await mindQuota(userId)
   return NextResponse.json({ ...view, quota })
 }

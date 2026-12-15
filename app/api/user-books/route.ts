@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { currentUserId } from '@/lib/auth'
 import { prisma } from '@/lib/db'
-import { getOrSet, invalidateUserCaches } from '@/lib/cache'
+import { CACHE_TTL, getOrSet, invalidateUserCaches } from '@/lib/cache'
 
 export const runtime = 'nodejs'
 
@@ -43,7 +43,7 @@ export async function GET() {
   if (!userId) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
 
   // 个人卡包：仅 UserBook 写点（导入/移除/领取）会变化，按用户缓存 5 分钟
-  const books = await getOrSet(`user:${userId}:books`, 5 * 60_000, async () => {
+  const books = await getOrSet(`user:${userId}:books`, CACHE_TTL, async () => {
     const rows = await prisma.userBook.findMany({
       where: { userId },
       orderBy: { updatedAt: 'desc' },

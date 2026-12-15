@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { currentUserId } from '@/lib/auth'
-import { getOrSet } from '@/lib/cache'
+import { CACHE_TTL, getOrSet } from '@/lib/cache'
 
 export const runtime = 'nodejs'
 
@@ -12,7 +12,7 @@ export const runtime = 'nodejs'
  * 数据全局一致且不常变：LRU 缓存 5 分钟，admin 写操作后失效。
  */
 export async function GET() {
-  const data = await getOrSet('books:list', 5 * 60_000, async () => {
+  const data = await getOrSet('books:list', CACHE_TTL, async () => {
     const [books, counts] = await Promise.all([
       prisma.book.findMany({
         where: { status: { notIn: ['DRAFT', 'PRIVATE'] } },

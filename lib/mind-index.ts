@@ -2,14 +2,14 @@
  * 思维树索引层 —— 全书库书卡索引缓存 + 单用户认知摘要构建器。
  *
  * 设计要点（docs/mind-tree-design.md §2.4）：
- * - 全书库 APPROVED 书卡精简视图走 getOrSet 全局缓存（5 分钟），随 onInvalidateBooks 自动失效；
+ * - 全书库 APPROVED 书卡精简视图走 getOrSet 全局缓存（CACHE_TTL 12 小时），随 onInvalidateBooks 自动失效；
  * - 单用户认知摘要：近 80 个主星 + 近 25 条 DUST 星尘，总上下文压在 ~2000 tokens 内；
  * - 北京时间自然日工具：独立显式 UTC+8 计算，不依赖服务器时区（Vercel 为 UTC）；
  * - V3 演进预留：>200 节点/用户时，仅需替换 listUserMindContext 为 pgvector 粗排，
  *   上层 API 契约（runPulse / runReflect / runForgeScan 输入）零改动。
  */
 import { prisma } from './db'
-import { getOrSet } from './cache'
+import { CACHE_TTL, getOrSet } from './cache'
 import { ensureCredits } from './credits'
 import { isMember } from './study'
 
@@ -58,7 +58,7 @@ export function beijingDateKey(d = new Date()): string {
 /** 全书库 APPROVED 书卡索引（全局缓存 5 分钟；管理台写卡经 invalidateBookCaches 自动失效）。
  * 排除 PRIVATE 私人书的卡：共鸣书卡是全用户共享的推荐面，私人书卡不得泄入。 */
 export function bookCardIndex(): Promise<MindBookCardIndex[]> {
-  return getOrSet('mind:book-cards-index', 5 * 60_000, async () => {
+  return getOrSet('mind:book-cards-index', CACHE_TTL, async () => {
     const cards = await prisma.card.findMany({
       where: { status: 'APPROVED', book: { status: { not: 'PRIVATE' } } },
       orderBy: [{ bookId: 'asc' }, { sortOrder: 'asc' }],

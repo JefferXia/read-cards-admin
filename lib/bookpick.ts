@@ -8,7 +8,7 @@
  */
 
 import { prisma } from './db'
-import { getOrSet } from './cache'
+import { CACHE_TTL, getOrSet } from './cache'
 import { chatJson, extractJson, llmProvider, type ChatMessage } from './llm'
 
 export interface CandidateBook {
@@ -32,7 +32,7 @@ type CandidateWithCards = CandidateBook & {
 async function loadCandidates(): Promise<CandidateWithCards[]> {
   // 至少有一张上架（APPROVED）卡的书才可推荐：没卡的推荐了也领不到卡
   // 全局候选书单（全部书+卡内容），重查询：缓存 5 分钟，admin 写卡后随统一失效
-  return getOrSet('bookpick:candidates', 5 * 60_000, () =>
+  return getOrSet('bookpick:candidates', CACHE_TTL, () =>
     prisma.book.findMany({
       where: { status: { not: 'PRIVATE' }, cards: { some: { status: 'APPROVED' } } },
       include: {

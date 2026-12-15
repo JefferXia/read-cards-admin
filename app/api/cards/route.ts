@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { currentUserId } from '@/lib/auth'
 import { resolveBook } from '@/lib/study'
-import { getOrSet } from '@/lib/cache'
+import { CACHE_TTL, getOrSet } from '@/lib/cache'
 
 export const runtime = 'nodejs'
 
@@ -15,7 +15,7 @@ export async function GET() {
   const userId = await currentUserId()
   if (!userId) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
 
-  const data = await getOrSet(`user:${userId}:cards`, 5 * 60_000, async () => {
+  const data = await getOrSet(`user:${userId}:cards`, CACHE_TTL, async () => {
     const book = await resolveBook(userId)
     if (!book) return { chapters: [] }
 

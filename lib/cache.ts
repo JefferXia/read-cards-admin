@@ -8,9 +8,14 @@
  */
 import { LRUCache } from 'lru-cache'
 
+/** API 数据缓存 TTL：12 小时。新鲜度由写失效钩子保证（写点调用 invalidateBookCaches /
+ *  invalidateUserCaches），TTL 只是兜底（直连库的脚本改动 / 多实例各自过期）。
+ *  例外：auth 守卫（60s，删除用户尽快失效）与 admin:stats（30s，运营面板实时性）不随此常量。 */
+export const CACHE_TTL = 12 * 60 * 60 * 1000
+
 const cache = new LRUCache<string, Promise<unknown>>({
   max: 500, // 全局键个位数；用户级键（念簿/卡包）随用户增长，给足余量
-  ttl: 5 * 60 * 1000, // 默认 5 分钟
+  ttl: CACHE_TTL,
 })
 
 /** 取缓存或执行查询并缓存；失败/返回 undefined 的结果不缓存，下次重查 */

@@ -1,5 +1,5 @@
 import { prisma } from './db'
-import { getOrSet, onInvalidateBooks } from './cache'
+import { CACHE_TTL, getOrSet, onInvalidateBooks } from './cache'
 import type { Prisma } from '@prisma/client'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -116,7 +116,7 @@ export type BookCards = Prisma.CardGetPayload<{ include: { chapter: { select: { 
  * admin 卡写操作后由 invalidateBookCaches() 整体失效（含本键）。
  */
 export function bookCards(bookId: string) {
-  return getOrSet(`book:cards:${bookId}`, 5 * 60_000, async (): Promise<BookCards> =>
+  return getOrSet(`book:cards:${bookId}`, CACHE_TTL, async (): Promise<BookCards> =>
     prisma.card.findMany({
       where: { bookId, status: 'APPROVED' },
       orderBy: { sortOrder: 'asc' }, // 数据源 JSON 顺序（入库序），与章节无关
