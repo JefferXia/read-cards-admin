@@ -19,6 +19,7 @@ function toCardOut(d: {
   } | null
   card: {
     id: string
+    bookId: string
     module: string
     title: string
     definition: string
@@ -49,6 +50,7 @@ function toCardOut(d: {
   }
   return {
     id: d.card!.id,
+    bookId: d.card!.bookId,
     module: d.card!.module,
     title: d.card!.title,
     subtitle: d.card!.definition,
