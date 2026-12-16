@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { currentUserId } from '@/lib/auth'
 import { prisma } from '@/lib/db'
-import { CACHE_TTL, getOrSet, invalidateUserCaches } from '@/lib/cache'
+import { invalidateUserCaches } from '@/lib/cache'
 
 export const runtime = 'nodejs'
 
@@ -42,28 +42,26 @@ export async function GET() {
   const userId = await currentUserId()
   if (!userId) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
 
-  // 个人卡包：仅 UserBook 写点（导入/移除/领取）会变化，按用户缓存 5 分钟
-  const books = await getOrSet(`user:${userId}:books`, CACHE_TTL, async () => {
-    const rows = await prisma.userBook.findMany({
-      where: { userId },
-      orderBy: { updatedAt: 'desc' },
-      include: {
-        book: { select: { id: true, title: true, subtitle: true, author: true, tagline: true } },
-      },
-    })
-    // 全书 APPROVED 卡数（一次 groupBy，避免 N+1）
-    const bookIds = rows.map((r) => r.bookId)
-    const counts = bookIds.length
-      ? await prisma.card.groupBy({
-          by: ['bookId'],
-          where: { bookId: { in: bookIds }, status: 'APPROVED' },
-          _count: true,
-        })
-      : []
-    const countMap = new Map(counts.map((c) => [c.bookId, c._count]))
-    return rows.map((r) => toApi(r, countMap.get(r.bookId) ?? 0))
+  // 个人卡包：实时直查不缓存 —— 多实例下进程内缓存的写失效只作用于本实例，
+  // 会出现「移除后刷新还在」的陈旧窗口（查询本身很轻：单用户 rows + 一次 groupBy）
+  const rows = await prisma.userBook.findMany({
+    where: { userId },
+    orderBy: { updatedAt: 'desc' },
+    include: {
+      book: { select: { id: true, title: true, subtitle: true, author: true, tagline: true } },
+    },
   })
-  return NextResponse.json({ books })
+  // 全书 APPROVED 卡数（一次 groupBy，避免 N+1）
+  const bookIds = rows.map((r) => r.bookId)
+  const counts = bookIds.length
+    ? await prisma.card.groupBy({
+        by: ['bookId'],
+        where: { bookId: { in: bookIds }, status: 'APPROVED' },
+        _count: true,
+      })
+    : []
+  const countMap = new Map(counts.map((c) => [c.bookId, c._count]))
+  return NextResponse.json({ books: rows.map((r) => toApi(r, countMap.get(r.bookId) ?? 0)) })
 }
 
 export async function POST(req: Request) {
